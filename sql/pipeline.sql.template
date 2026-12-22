@@ -1,0 +1,82 @@
+-- Real-time PM2.5 alerting pipeline (Flink SQL).
+-- Rendered by pipeline/run_experiment.py: {{LATENESS_HOURS}} and {{RUN_LABEL}} are filled in.
+
+SET 'execution.runtime-mode' = 'streaming';
+SET 'table.local-time-zone' = 'UTC';
+SET 'pipeline.name' = 'pm25-alerts-{{RUN_LABEL}}';
+
+-- Source: one JSON event per station per hour. The watermark tells Flink how long to
+-- wait for late events before closing a window; events later than that are dropped.
+CREATE TABLE readings (
+    station_id BIGINT,
+    station    STRING,
+    country    STRING,
+    event_time TIMESTAMP(3),
+    pm25       DOUBLE,
+    sent_at    BIGINT,
+    WATERMARK FOR event_time AS event_time - INTERVAL '{{LATENESS_HOURS}}' HOUR
+) WITH (
+    'connector' = 'kafka',
+    'topic' = 'pm25_readings',
+    'properties.bootstrap.servers' = 'kafka:9092',
+    'properties.group.id' = 'flink-{{RUN_LABEL}}',
+    'scan.startup.mode' = 'earliest-offset',
+    'format' = 'json',
+    'json.timestamp-format.standard' = 'ISO-8601',
+    'json.ignore-parse-errors' = 'true'
+);
+
+-- Hourly averages per station. Duplicates carry the same value, so they do not change
+-- the average; n_events > 1 records that a duplicate arrived.
+CREATE TEMPORARY VIEW hourly AS
+-- Window columns are renamed (hour_*) so the 24-hour HOP window below can add its own
+-- window_start / window_end without the names clashing.
+SELECT station_id, station, country,
+       window_start AS hour_start, window_end AS hour_end, window_time AS hour_time,
+       AVG(pm25) AS pm25, COUNT(*) AS n_events, MAX(sent_at) AS last_sent_at
+FROM TABLE(TUMBLE(TABLE readings, DESCRIPTOR(event_time), INTERVAL '1' HOUR))
+WHERE station_id > 0                                   -- skip end-of-stream markers
+GROUP BY station_id, station, country, window_start, window_end, window_time;
+
+-- Rolling 24-hour average, updated every hour (cascaded on the hourly windows)
+CREATE TEMPORARY VIEW rolling_24h AS
+SELECT station_id, station, country, window_start, window_end,
+       AVG(pm25) AS pm25_24h, COUNT(*) AS hours, MAX(last_sent_at) AS last_sent_at
+FROM TABLE(HOP(TABLE hourly, DESCRIPTOR(hour_time), INTERVAL '1' HOUR, INTERVAL '24' HOUR))
+GROUP BY station_id, station, country, window_start, window_end;
+
+CREATE TABLE pg_hourly (
+    run_label STRING, station_id BIGINT, station STRING, country STRING,
+    window_start TIMESTAMP(3), pm25 DOUBLE, n_events BIGINT, last_sent_at BIGINT, processed_at TIMESTAMP(3)
+) WITH ('connector' = 'jdbc', 'url' = 'jdbc:postgresql://postgres:5432/streaming',
+        'table-name' = 'hourly_pm25', 'username' = 'stream', 'password' = 'stream');
+
+CREATE TABLE pg_alerts (
+    run_label STRING, station_id BIGINT, station STRING, country STRING,
+    window_start TIMESTAMP(3), window_end TIMESTAMP(3), pm25_24h DOUBLE, hours BIGINT,
+    last_sent_at BIGINT, processed_at TIMESTAMP(3)
+) WITH ('connector' = 'jdbc', 'url' = 'jdbc:postgresql://postgres:5432/streaming',
+        'table-name' = 'alerts', 'username' = 'stream', 'password' = 'stream');
+
+CREATE TABLE kafka_alerts (
+    station_id BIGINT, station STRING, country STRING, window_end TIMESTAMP(3), pm25_24h DOUBLE
+) WITH ('connector' = 'kafka', 'topic' = 'pm25_alerts',
+        'properties.bootstrap.servers' = 'kafka:9092', 'format' = 'json');
+
+EXECUTE STATEMENT SET
+BEGIN
+    INSERT INTO pg_hourly
+    SELECT '{{RUN_LABEL}}', station_id, station, country, hour_start, pm25, n_events,
+           last_sent_at, CAST(CURRENT_TIMESTAMP AS TIMESTAMP(3))
+    FROM hourly;
+
+    -- Alert: 24-hour average above 150 µg/m³ with at least 18 of 24 hours reported
+    INSERT INTO pg_alerts
+    SELECT '{{RUN_LABEL}}', station_id, station, country, window_start, window_end, pm25_24h, hours,
+           last_sent_at, CAST(CURRENT_TIMESTAMP AS TIMESTAMP(3))
+    FROM rolling_24h WHERE pm25_24h > 150 AND hours >= 18;
+
+    INSERT INTO kafka_alerts
+    SELECT station_id, station, country, window_end, pm25_24h
+    FROM rolling_24h WHERE pm25_24h > 150 AND hours >= 18;
+END;
