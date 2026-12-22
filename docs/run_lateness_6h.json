@@ -1,0 +1,23 @@
+{
+  "run": "lateness_6h",
+  "lateness_hours": 6,
+  "events_sent": 477570,
+  "station_hours": 468305,
+  "duplicates_sent": 9265,
+  "duplicates_detected": 9183,
+  "late_events_sent": 23261,
+  "late_events_dropped": 4738,
+  "pct_late_dropped": 20.4,
+  "pct_kept_by_delay_h": {
+    "1": 100.0,
+    "2": 100.0,
+    "4": 100.0,
+    "8": 16.5
+  },
+  "on_time_events_missing": 0,
+  "hourly_results": 463567,
+  "alerts": 104553,
+  "stations_alerted": 393,
+  "latency_p50_s": 1.4,
+  "latency_p95_s": 1.5
+}

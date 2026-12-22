@@ -1,0 +1,4 @@
+run,lateness_hours,events_sent,station_hours,duplicates_sent,duplicates_detected,late_events_sent,late_events_dropped,pct_late_dropped,on_time_events_missing,hourly_results,alerts,stations_alerted,latency_p50_s,latency_p95_s
+lateness_1h,1,477570,468305,9265,9055,23261,11409,49.0,0,456896,103252,394,0.5,0.6
+lateness_3h,3,477570,468305,9265,9163,23261,5642,24.3,0,462663,104328,394,0.8,1.0
+lateness_6h,6,477570,468305,9265,9183,23261,4738,20.4,0,463567,104553,393,1.4,1.5
