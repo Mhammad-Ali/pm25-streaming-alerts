@@ -1,4 +1,4 @@
-# Real-Time PM2.5 Alerts with Kafka and Flink
+# PM2.5 Streaming Alerts with Kafka and Flink
 
 A streaming pipeline that raises a **severe-smog alert** when a monitoring station's 24-hour average PM2.5 goes above **150 µg/m³** (10× the WHO 24-hour guideline). Hourly readings from **933 stations** in Pakistan, India, Nepal and Bangladesh flow through **Kafka**, and **Flink SQL** computes hourly and rolling 24-hour averages and writes results and alerts to **PostgreSQL** and back to Kafka.
 
